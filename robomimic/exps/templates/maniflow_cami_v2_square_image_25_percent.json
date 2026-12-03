@@ -126,7 +126,15 @@
             "power": 0.75
         },
         "cami": {
-            "enabled": true
+            "enabled": true,
+            "action": {
+            "key_inputs": "actions_force",
+            "loss": "symmetric",
+            "loss_weight_sym": 0.01,
+            "neg_weighting": "force_profile",
+            "neg_weight_tau": 1.0,
+            "snippet_align": "executed"
+        }
         }
     },
     "observation": {
