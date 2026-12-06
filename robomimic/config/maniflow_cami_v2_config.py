@@ -68,9 +68,9 @@ class ManiFlowCaMIV2Config(ManiFlowPolicyConfig):
         a.contact_definition = "window"       # "window": any contact in the snippet | "anchor": label at t
 
         # ---- v2 options. Defaults reproduce v1 exactly, so v1 checkpoints/configs load unchanged.
-        a.key_inputs = "actions"              # "actions" | "actions_force": key sees [a_k, |f_k| scaled, contact_k]
-        a.loss = "ema"                        # "ema": L_state + L_traj with EMA key (v1) | "symmetric": CLIP-style, no EMA
+        a.key_inputs = "actions_force"              # "actions" | "actions_force": key sees [a_k, |f_k| scaled, contact_k]
+        a.loss = "symmetric"                        # "ema": L_state + L_traj with EMA key (v1) | "symmetric": CLIP-style, no EMA
         a.loss_weight_sym = 0.01              # weight of L_sym when loss = "symmetric" (replaces loss_weight_state / _traj)
-        a.neg_weighting = "none"              # "none" | "force_profile": Neil's W_kl = 1 - exp(-D_kl / tau_c)
+        a.neg_weighting = "force_profile"              # "none" | "force_profile": Neil's W_kl = 1 - exp(-D_kl / tau_c)
         a.neg_weight_tau = 1.0                # tau_c = neg_weight_tau * batch median of D_kl (Huber, future force profiles)
-        a.snippet_align = "next"              # "next": a_{t+1..t+H} (v1) | "executed": a_{t..t+Ta-1}, the executed chunk
+        a.snippet_align = "executed"              # "next": a_{t+1..t+H} (v1) | "executed": a_{t..t+Ta-1}, the executed chunk
