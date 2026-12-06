@@ -5,7 +5,7 @@ import pandas as pd
 api = wandb.Api()
 
 # Retrieve the specific run (/<project>/<run_id>)
-run = api.run("/airlab_uw/cami_extension/runs/iohsh34g")
+run = api.run("airlab_uw/force2act-cami/yylyblbm")
 
 # Scan the run history
 history_list = [row for row in run.scan_history()]
@@ -14,4 +14,4 @@ history_list = [row for row in run.scan_history()]
 history_df = pd.DataFrame(history_list)
 
 # Save to a CSV file
-history_df.to_csv("run_history_cami_cance_act_joint.csv", index=False)
+history_df.to_csv("/home/hisham246/uwaterloo/cami/wandb_runs/maniflow_cami_v2_force2act_push_box.csv", index=False)
