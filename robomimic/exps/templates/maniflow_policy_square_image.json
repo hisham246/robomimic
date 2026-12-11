@@ -1,7 +1,7 @@
 {
     "algo_name": "maniflow_policy",
     "experiment": {
-        "name": "maniflow_policy_image_84_square_50_percent",
+        "name": "maniflow_policy_square_100_percent_no_object",
         "validate": false,
         "logging": {
             "terminal_output_to_txt": true,
@@ -40,7 +40,7 @@
     "train": {
         "data": [
             {
-                "path": "/home/aist/hisham/cami/cami_datasets/square_image_84_with_force_50_percent.hdf5"
+                "path": "/home/aist/hisham/cami/cami_datasets/square_image_84_with_force.hdf5"
             }
         ],
         "output_dir": "../../maniflow_policy_square",
@@ -130,9 +130,7 @@
                 "low_dim": [
                     "robot0_eef_pos",
                     "robot0_eef_quat",
-                    "robot0_gripper_qpos",
-                    "object"
-                ],
+                    "robot0_gripper_qpos"                ],
                 "rgb": [
                     "agentview_image",
                     "robot0_eye_in_hand_image"

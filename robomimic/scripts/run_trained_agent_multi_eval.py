@@ -316,6 +316,7 @@ def evaluate_one_model(ckpt_path, model_name, args, device):
 
         per_rollout_rows = []
         per_trial_rows = []
+        n_success_videos, n_fail_videos = 0, 0   # videos kept so far for this model/env
 
         for trial_idx in range(args.n_trials):
             trial_seed = None if args.seed is None else args.seed + trial_idx
@@ -328,17 +329,43 @@ def evaluate_one_model(ckpt_path, model_name, args, device):
 
             for rollout_idx in range(args.rollouts_per_trial):
                 init_state_idx = trial_idx * args.rollouts_per_trial + rollout_idx
+
+                # with --video_path every rollout is recorded (the outcome is not known in advance);
+                # afterwards all failures and up to --success_videos successes are kept, the rest deleted
+                video_writer, video_tmp_path = None, None
+                if args.video_path is not None:
+                    video_dir = os.path.join(args.video_path, model_name, env_tag, "trial_{}".format(trial_idx))
+                    safe_makedirs(video_dir)
+                    video_tmp_path = os.path.join(video_dir, "rollout_{}_state_{}.mp4".format(rollout_idx, init_state_idx))
+                    video_writer = imageio.get_writer(video_tmp_path, fps=20)
+
                 stats, traj = rollout(
                     policy=policy,
                     env=env,
                     horizon=rollout_horizon,
                     init_state=init_states[init_state_idx],
                     render=args.render,
-                    video_writer=None,
+                    video_writer=video_writer,
                     video_skip=args.video_skip,
                     return_obs=(args.dataset_obs and args.save_datasets),
                     camera_names=args.camera_names,
                 )
+
+                if video_writer is not None:
+                    video_writer.close()
+                    if stats["Success_Rate"] > 0:
+                        keep = args.success_videos < 0 or n_success_videos < args.success_videos
+                        n_success_videos += int(keep)
+                        tag = "success"
+                    else:
+                        keep = args.fail_videos < 0 or n_fail_videos < args.fail_videos
+                        n_fail_videos += int(keep)
+                        tag = "fail"
+                    if keep:
+                        # e.g. rollout_3_state_53_fail.mp4
+                        os.replace(video_tmp_path, video_tmp_path[:-4] + "_{}.mp4".format(tag))
+                    else:
+                        os.remove(video_tmp_path)
 
                 trial_rollout_stats.append(stats)
                 trajectories.append(traj)
@@ -561,14 +588,29 @@ if __name__ == "__main__":
         "--video_path",
         type=str,
         default=None,
-        help="if set, videos are saved per model/trial into results dir",
+        help="if set, rollout videos are saved to <video_path>/<model>/<env>/trial_<i>/rollout_<k>_state_<idx>_<success|fail>.mp4. "
+             "Every rollout is recorded, then only failures and a subset of successes are kept (see --fail_videos / --success_videos)",
+    )
+
+    parser.add_argument(
+        "--success_videos",
+        type=int,
+        default=10,
+        help="with --video_path: max number of SUCCESSFUL rollout videos kept per model/env (first ones in order; -1 = all)",
+    )
+
+    parser.add_argument(
+        "--fail_videos",
+        type=int,
+        default=-1,
+        help="with --video_path: max number of FAILED rollout videos kept per model/env (-1 = all failures)",
     )
 
     parser.add_argument(
         "--video_skip",
         type=int,
         default=5,
-        help="write video every n frames",
+        help="write video every n frames (video plays at 20 fps, so skip 5 = 4x speed)",
     )
 
     parser.add_argument(
