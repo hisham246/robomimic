@@ -18,3 +18,4 @@ from robomimic.config.bc_cami_cance_config import BCCaMICaNCEConfig
 from robomimic.config.bc_cami_cance_action_config import BCCaMICaNCEActConfig
 from robomimic.config.maniflow_cami_config import ManiFlowCaMIConfig
 from robomimic.config.maniflow_cami_v2_config import ManiFlowCaMIV2Config
+from robomimic.config.maniflow_cami_v3_config import ManiFlowCaMIV3Config
