@@ -1,17 +1,20 @@
 import wandb
 import pandas as pd
 
-# Initialize the W&B API
 api = wandb.Api()
+project = "airlab_uw/cami_extension/"
+out = "/home/hisham246/uwaterloo/cami/wandb_runs"
 
-# Retrieve the specific run (/<project>/<run_id>)
-run = api.run("airlab_uw/force2act-cami/yylyblbm")
+baseline_runs = ["boqkgix8", "92ddq2uq", "zx7tsrmg"]
+cami_runs     = ["mjl8yd5v", "5q40a2j4", "kn1c8m8g"]
+splits        = [100, 50, 25]
 
-# Scan the run history
-history_list = [row for row in run.scan_history()]
-
-# Convert to a Pandas DataFrame
-history_df = pd.DataFrame(history_list)
-
-# Save to a CSV file
-history_df.to_csv("/home/hisham246/uwaterloo/cami/wandb_runs/maniflow_cami_v2_force2act_push_box.csv", index=False)
+for split, b_id, c_id in zip(splits, baseline_runs, cami_runs):
+    for name, run_id in (("maniflow_policy", b_id), ("maniflow_cami_v2", c_id)):
+        run = api.run(project + run_id)
+        df = pd.DataFrame(list(run.scan_history()))
+        path = f"{out}/{name}_robomimic_square_{split}.csv"
+        df.to_csv(path, index=False)
+        # sanity check: which dataset the run actually trained on
+        ds = [c for c in df.columns if c.startswith("Rollout/Success_Rate/")]
+        print(path, run.name, ds[:1])
