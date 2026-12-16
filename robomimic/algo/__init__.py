@@ -17,4 +17,4 @@ from robomimic.algo.bc_cami_cance import BC_CaMI_CaNCE
 from robomimic.algo.bc_cami_cance_action import BC_CaMI_CaNCE_Act
 from robomimic.algo.maniflow_cami import ManiFlowCaMI
 from robomimic.algo.maniflow_cami_v2 import ManiFlowCaMIV2
-from robomimic.algo.maniflow_cami_v2 import ManiFlowCaMIV3
+from robomimic.algo.maniflow_cami_v3 import ManiFlowCaMIV3
