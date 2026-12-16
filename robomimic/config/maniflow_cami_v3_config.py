@@ -22,10 +22,13 @@ class ManiFlowCaMIV3Config(ManiFlowCaMIV2Config):
         v.key_drop_actions = False            # True: key sees only [|f|, contact] (needs key_inputs="actions_force")
 
         # ---- physics branch
-        v.wrench_mode = "norm"                # "norm" (v2) | "rectified": 12-ch [relu(w), relu(-w)];
-                                              # pair with lcp.num_contacts = 12. Leave lcp.force_dim = 1
+        v.wrench_mode = "norm"                # "norm" (v2) | "rectified_force": 6-ch [relu(f), relu(-f)] |
+                                              # "rectified": 12-ch with torque;
+                                              # pair with lcp.num_contacts = 6 or 12. Leave lcp.force_dim = 1
                                               # (v2 checks it; v3 rebuilds the impulse head itself)
-        v.torque_scale = 1.0                  # torque / torque_scale (force uses lcp.force_scale)
+        v.torque_scale = 1.0                  # torque / torque_scale (force uses lcp.force_scale); "rectified" only
+        v.energy_reduce = "mean"              # "mean": E = mean_i lam_i phi_i (same as v2 when p = 1) | "sum"
+        v.cweight_source = "force"            # contact-weight activity from |f| / force_scale | "wrench" (Neil's)
 
         # ---- direct path to the policy
         v.phi_tokens = False                  # extra DiT-X conditioning token from stop-grad phi_hat

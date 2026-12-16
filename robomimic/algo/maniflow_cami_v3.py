@@ -22,10 +22,18 @@ key_drop_actions  bool       action-branch key sees [|f|, contact] only: the act
                              flow loss already predicts. Needs action.key_inputs = "actions_force".
 
 wrench_mode       "norm"     impulse head sees the scaled, clipped |f_xyz| (1 channel)          (v2)
-                  "rectified" impulse head sees [relu(w), relu(-w)] of the scaled 6-D wrench
-                             (12 channels). Set lcp.num_contacts = 12 for a 12-D gap: E = lam^T phi
-                             is then no longer rank 1. L_mag targets the L1 norm of the 12 channels.
-torque_scale      scale for the torque part of the wrench (force part uses lcp.force_scale)
+                  "rectified_force" impulse head sees [relu(f), relu(-f)] of the scaled force
+                             (6 channels). Pair with lcp.num_contacts = 6: E is no longer rank 1.
+                             Recommended: in the Square data torque is large in free space (held-nut
+                             load), so it separates contact poorly; force alone separates it well.
+                  "rectified" the same with torque added (12 channels, num_contacts = 12). Ablation.
+                             L_mag targets the L1 norm of the channels in both rectified modes.
+torque_scale      torque / torque_scale (force uses lcp.force_scale). Only for "rectified".
+energy_reduce     "mean"     E = mean_i lam_i phi_i, so logits keep the p = 1 scale for any p   (default)
+                  "sum"      E = sum_i lam_i phi_i (the formulation's Eq. 5). Identical when p = 1.
+cweight_source    "force"    contact-weight activity from |f| / force_scale only                (default)
+                  "wrench"   from ||[f / force_scale, tau / torque_scale]||_1 (Neil's formula). With
+                             the Square data this saturates on most free-space steps.
 
 cond_split        "none"     one conditioning token, as in the port                             (v2)
                   "modality" one token per group: rgb / proprio (proprio_keys) / other low-dim (e.g.
@@ -85,20 +93,26 @@ class ManiFlowCaMIV3(_V2):
 
         if v3.proprio_history not in ("full", "current"):
             raise ValueError("algo.cami.v3.proprio_history must be 'full' or 'current'")
-        if v3.wrench_mode not in ("norm", "rectified"):
-            raise ValueError("algo.cami.v3.wrench_mode must be 'norm' or 'rectified'")
+        if v3.wrench_mode not in ("norm", "rectified", "rectified_force"):
+            raise ValueError("algo.cami.v3.wrench_mode must be 'norm', 'rectified' or 'rectified_force'")
+        if v3.energy_reduce not in ("mean", "sum"):
+            raise ValueError("algo.cami.v3.energy_reduce must be 'mean' or 'sum'")
+        if v3.cweight_source not in ("force", "wrench"):
+            raise ValueError("algo.cami.v3.cweight_source must be 'force' or 'wrench'")
         self._prop_keys = [k for k in v3.proprio_keys if k in self.obs_shapes]
         self._phi_tok = bool(v3.phi_tokens)
         if self._phi_tok and not self._phys_on:
             raise ValueError("algo.cami.v3.phi_tokens needs the physics branch (cami.enabled and lcp.enabled)")
         if bool(v3.key_drop_actions) and not self._key_force:
             raise ValueError("algo.cami.v3.key_drop_actions needs action.key_inputs = 'actions_force'")
-        self._rect = (v3.wrench_mode == "rectified")
+        self._rect = v3.wrench_mode in ("rectified", "rectified_force")
+        self._rect_ch = 12 if v3.wrench_mode == "rectified" else 6
 
         p = int(lcp.num_contacts)
         if self._rect:
-            # v2 builds a 1-input impulse head; rebuild it for the 12 rectified wrench channels
-            self.nets["impulse_encoder"] = _v2.build_mlp(12, list(lcp.impulse_hidden_dims), p).float().to(self.device)
+            # v2 builds a 1-input impulse head; rebuild it for the 6 or 12 rectified channels
+            self.nets["impulse_encoder"] = _v2.build_mlp(self._rect_ch, list(lcp.impulse_hidden_dims),
+                                                         p).float().to(self.device)
 
         obs_dim = self.nets["policy"]["obs_encoder"].output_shape()[0]
         cond_dim = obs_dim * To
@@ -195,11 +209,13 @@ class ManiFlowCaMIV3(_V2):
         return torch.cat([f_s, t_s], dim=-1)
 
     def _phys_force_input(self, force):
-        """Impulse-head input: v2 scaled |f| [.., 1] or rectified wrench [.., 12], clipped."""
+        """Impulse-head input: v2 scaled |f| [.., 1], rectified force [.., 6] or wrench [.., 12], clipped."""
         if not self._rect:
             return self._impulse_input(force)
         w = self._wrench_scaled(force)
-        if w.shape[-1] != 6:
+        if self._rect_ch == 6:
+            w = w[..., :3]
+        elif w.shape[-1] != 6:
             raise ValueError("wrench_mode='rectified' needs a 6-D force key, got {}".format(w.shape[-1]))
         lcp = self.algo_config.cami.lcp
         return torch.cat([F.relu(w), F.relu(-w)], dim=-1).clamp(max=lcp.force_clip)
@@ -213,8 +229,13 @@ class ManiFlowCaMIV3(_V2):
             raise KeyError("contact_weight needs 'force' in train.dataset_keys")
         To = self.algo_config.horizon.observation_horizon
         Ta = self.algo_config.horizon.action_horizon
-        w = self._wrench_scaled(batch["force"][:, To - 1:To - 1 + Ta])
-        act = w.abs().sum(-1).clamp(max=1.0).max(dim=1).values          # [B]
+        win = batch["force"][:, To - 1:To - 1 + Ta]
+        if v3.cweight_source == "force":
+            lcp = self.algo_config.cami.lcp
+            a_t = win.float()[..., :3].norm(dim=-1) / lcp.force_scale                  # |f| / s_f
+        else:
+            a_t = self._wrench_scaled(win).abs().sum(-1)                              # Neil's ||w_bar||_1
+        act = a_t.clamp(max=1.0).max(dim=1).values                                    # [B]
         wts = 1.0 + float(v3.contact_weight) * act
         if v3.normalize_weights:
             wts = wts / wts.mean()
@@ -402,7 +423,7 @@ class ManiFlowCaMIV3(_V2):
 
         raw_phi = TensorUtils.time_distributed(e, self.nets["gap_encoder"])
         phi = self._phi_max * torch.sigmoid(raw_phi) if self._phi_max > 0 else raw_phi
-        f_in = self._phys_force_input(batch["force"][:, :K])                        # [B, K, 1 or 12]
+        f_in = self._phys_force_input(batch["force"][:, :K])                        # [B, K, 1, 6 or 12]
         lam = F.softplus(TensorUtils.time_distributed(f_in, self.nets["impulse_encoder"]))
 
         p = phi.shape[-1]
@@ -415,6 +436,8 @@ class ManiFlowCaMIV3(_V2):
         contact_a = cl_a.bool() if cl is not None else None
 
         E = lam_a @ phi_p.T
+        if self.algo_config.cami.v3.energy_reduce == "mean":
+            E = E / p              # keeps logits at the p = 1 scale; identical to v2 when p = 1
         logits = -E / lcp.beta
         neg_mask = seq_id.unsqueeze(1) != seq_id.unsqueeze(0)
         if lcp.negative_mode == "regime":
