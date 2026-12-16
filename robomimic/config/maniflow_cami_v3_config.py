@@ -3,14 +3,14 @@ Config for ManiFlow + CaMI v3 (robomimic/algo/maniflow_cami_v3.py).
 Inherits everything from the v2 config; every v3 option defaults to OFF (= v2 behaviour).
 """
 
-from robomimic.config.maniflow_cami_v2_config import ManiFlowCaMIv2Config
+from robomimic.config.maniflow_cami_v2_config import ManiFlowCaMIV2Config
 
 
-class ManiFlowCaMIv3Config(ManiFlowCaMIv2Config):
+class ManiFlowCaMIV3Config(ManiFlowCaMIV2Config):
     ALGO_NAME = "maniflow_cami_v3"
 
     def algo_config(self):
-        super(ManiFlowCaMIv3Config, self).algo_config()
+        super(ManiFlowCaMIV3Config, self).algo_config()
         v = self.algo.cami.v3
 
         # ---- copycat controls (run on the baseline arm too: cami.enabled = False)
