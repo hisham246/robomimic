@@ -17,9 +17,13 @@ proprio_dropout   p          per sample, replace proprioception in all frames wi
                              probability p (training only). 0 = off.
 proprio_keys      low-dim obs keys treated as proprioception by the two options above.
 
-key_drop_actions  bool       action-branch key sees [|f|, contact] only: the action channels of the
-                             key are zeroed, so L_act cannot be solved by matching the actions the
-                             flow loss already predicts. Needs action.key_inputs = "actions_force".
+key_drop_actions  bool       action-branch key sees [|f|, contact] only, so L_act cannot be solved by
+                             matching the actions the flow loss already predicts. Needs
+                             action.key_inputs = "actions_force".
+key_drop_mode     "remove"   the key encoder is built with 2 inputs (force, contact) and never sees the
+                             action channels                                                   (default)
+                  "zero"     the 9-input v2 encoder with its 7 action channels set to 0 (as in the first
+                             V3 runs). Same function; kept only to reproduce those runs.
 
 wrench_mode       "norm"     impulse head sees the scaled, clipped |f_xyz| (1 channel)          (v2)
                   "rectified_force" impulse head sees [relu(f), relu(-f)] of the scaled force
@@ -58,6 +62,7 @@ normalize_weights bool       divide w by its batch mean so the loss scale (and g
                              is unchanged and only the allocation across samples moves.
 """
 
+import copy
 from collections import OrderedDict
 
 import torch
@@ -73,6 +78,22 @@ import robomimic.algo.maniflow_cami_v2 as _v2
 
 # the class is ManiFlowCaMIV2 or ManiFlowCaMIv2 depending on the copy of v2 you have
 _V2 = getattr(_v2, "ManiFlowCaMIV2", None) or getattr(_v2, "ManiFlowCaMIv2")
+
+
+class ForceOnlyKeyEncoder(nn.Module):
+    """
+    Key encoder for the force-only action key: an ActionSnippetEncoder with 2 inputs per step
+    ([|f| scaled, contact]). v2 builds the key input as [a, |f|, contact], so this module keeps only the
+    last 2 channels before the LSTM; the action channels never enter the network.
+    """
+
+    def __init__(self, hidden_dim, num_layers, proj_hidden_dims, out_dim):
+        super(ForceOnlyKeyEncoder, self).__init__()
+        self.enc = _v2.ActionSnippetEncoder(action_dim=2, hidden_dim=hidden_dim, num_layers=num_layers,
+                                            proj_hidden_dims=proj_hidden_dims, out_dim=out_dim)
+
+    def forward(self, key_in):
+        return self.enc(key_in[..., -2:])
 
 
 @register_algo_factory_func("maniflow_cami_v3")
@@ -105,6 +126,21 @@ class ManiFlowCaMIV3(_V2):
             raise ValueError("algo.cami.v3.phi_tokens needs the physics branch (cami.enabled and lcp.enabled)")
         if bool(v3.key_drop_actions) and not self._key_force:
             raise ValueError("algo.cami.v3.key_drop_actions needs action.key_inputs = 'actions_force'")
+        if v3.key_drop_mode not in ("remove", "zero"):
+            raise ValueError("algo.cami.v3.key_drop_mode must be 'remove' or 'zero'")
+        self._key_remove = bool(v3.key_drop_actions) and v3.key_drop_mode == "remove"
+        if self._key_remove:
+            # rebuild the key encoder (and its EMA target) with 2 inputs: force and contact only
+            act = self.algo_config.cami.action
+            enc = ForceOnlyKeyEncoder(hidden_dim=int(act.snippet_hidden_dim), num_layers=int(act.snippet_num_layers),
+                                      proj_hidden_dims=list(act.key_proj_hidden_dims),
+                                      out_dim=int(act.contrastive_dim)).float().to(self.device)
+            self.nets["action_encoder"] = enc
+            tgt = copy.deepcopy(enc)
+            for prm in tgt.parameters():
+                prm.requires_grad_(False)
+            self.nets["action_encoder_target"] = tgt
+            print("[ManiFlowCaMI v3] force-only key: encoder rebuilt with 2 inputs (force, contact)")
         self._rect = v3.wrench_mode in ("rectified", "rectified_force")
         self._rect_ch = 12 if v3.wrench_mode == "rectified" else 6
 
@@ -482,8 +518,8 @@ class ManiFlowCaMIV3(_V2):
 
     def _action_losses(self, obs_cond, batch):
         # v2's branch reads the full, unsplit observation token (state_proj input size is To * D)
-        if self.algo_config.cami.v3.key_drop_actions:
-            # zero the action channels of the key: same encoder, but it can only see force + contact
+        if self.algo_config.cami.v3.key_drop_actions and not self._key_remove:
+            # "zero" mode: same 9-input encoder, action channels set to 0 (reproduces the first V3 runs)
             batch = dict(batch)
             batch["actions"] = torch.zeros_like(batch["actions"])
         return super(ManiFlowCaMIV3, self)._action_losses(obs_cond, batch)

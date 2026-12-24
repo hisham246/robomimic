@@ -20,6 +20,7 @@ class ManiFlowCaMIV3Config(ManiFlowCaMIV2Config):
 
         # ---- action branch
         v.key_drop_actions = False            # True: key sees only [|f|, contact] (needs key_inputs="actions_force")
+        v.key_drop_mode = "remove"            # "remove": 2-input key encoder | "zero": 9-input, actions zeroed (first V3 runs)
 
         # ---- physics branch
         v.wrench_mode = "norm"                # "norm" (v2) | "rectified_force": 6-ch [relu(f), relu(-f)] |
