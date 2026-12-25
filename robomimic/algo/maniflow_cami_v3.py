@@ -56,6 +56,24 @@ phi_tokens        bool       phi_hat on the To policy frames -> stop-gradient ->
                              EMA so inference uses averaged weights throughout. Force-free at test.
                              Needs lcp.enabled = True.
 
+cond_query        bool       conditional force objective: the action-branch QUERY becomes
+                             proj([obs token, emb(executed action chunk)]); the key stays force-only. With
+                             actions on the query side the score can only explain the force profile
+                             beyond what the motion predicts, i.e. it targets I(z; F | a).
+                             Needs key_drop_actions = True, key_drop_mode = "remove", action.loss = "symmetric".
+neg_action_kernel f          action-matched negatives (CCL-K style): negative l of anchor k is weighted by
+                             W_kl = k(a_k, a_l) / mean_l k(a_k, a_l), k = exp(-D_kl / tau_a), D = mean squared
+                             distance between executed action chunks, tau_a = f * median(D). Negatives with
+                             similar motion count more. 0 = off (uniform). Multiplies Neil's force-profile
+                             weights when action.neg_weighting = "force_profile" (those remove false negatives).
+force_reg_weight  w          regression baseline: an MLP on [obs token, emb(action chunk)] predicts the future
+                             force-magnitude profile (MSE) and contact flags (BCE); loss added with weight w.
+                             For the pure regression arm set action.loss_weight_sym = 0. 0 = off.
+hard_k            k          diagnostics: retrieval among the k most action-similar negatives only.
+Logged with these options: act_retr_shuffle (retrieval with the observation part of the query taken
+from another sample: high means actions alone solve the task, a shortcut), act_retr_hard,
+act_kw_hard (mean action weight on the k hardest negatives), act_force_reg_loss.
+
 contact_weight    gamma      w_i = 1 + gamma * max_{t in T_i} min(||w_bar_t||_1, 1) over the executed
                              chunk T_i, applied per sample to L_FM and L_CT. 0 = off.
 normalize_weights bool       divide w by its batch mean so the loss scale (and gradient clipping)
@@ -96,6 +114,34 @@ class ForceOnlyKeyEncoder(nn.Module):
         return self.enc(key_in[..., -2:])
 
 
+<<<<<<< Updated upstream
+=======
+class ActionCondQuery(nn.Module):
+    """
+    Query for the conditional force objective: [obs token, emb(action chunk)] -> contrastive_dim, plus an
+    optional regression head predicting the chunk's force-magnitude and contact profiles. Replaces v2's
+    state_proj, so it is trained by the state_proj optimizer.
+    """
+
+    def __init__(self, obs_in, act_in, act_emb_dim, hidden_dims, out_dim, H, use_actions, with_reg):
+        super(ActionCondQuery, self).__init__()
+        self.use_actions = use_actions
+        self.H = H
+        self.act_emb = _v2.build_mlp(act_in, [128], act_emb_dim)
+        self.proj = _v2.build_mlp(obs_in + (act_emb_dim if use_actions else 0), list(hidden_dims), out_dim)
+        self.reg = _v2.build_mlp(obs_in + act_emb_dim, [256], 2 * H) if with_reg else None
+
+    def forward(self, obs_flat, act_flat):
+        if self.use_actions:
+            return self.proj(torch.cat([obs_flat, self.act_emb(act_flat)], dim=-1))
+        return self.proj(obs_flat)
+
+    def regress(self, obs_flat, act_flat):
+        out = self.reg(torch.cat([obs_flat, self.act_emb(act_flat)], dim=-1))
+        return out.view(out.shape[0], self.H, 2)
+
+
+>>>>>>> Stashed changes
 @register_algo_factory_func("maniflow_cami_v3")
 def algo_config_to_class(algo_config):
     if algo_config.transformer.enabled:
@@ -141,6 +187,25 @@ class ManiFlowCaMIV3(_V2):
                 prm.requires_grad_(False)
             self.nets["action_encoder_target"] = tgt
             print("[ManiFlowCaMI v3] force-only key: encoder rebuilt with 2 inputs (force, contact)")
+<<<<<<< Updated upstream
+=======
+        self._cond_on = self._act_on and (bool(v3.cond_query) or float(v3.force_reg_weight) > 0)
+        if self._cond_on:
+            if not self._act_sym:
+                raise ValueError("cond_query / force_reg_weight need algo.cami.action.loss = 'symmetric'")
+            if bool(v3.cond_query) and not self._key_remove:
+                raise ValueError("cond_query needs key_drop_actions = True and key_drop_mode = 'remove'")
+            act = self.algo_config.cami.action
+            To = self.algo_config.horizon.observation_horizon
+            obs_dim = self.nets["policy"]["obs_encoder"].output_shape()[0]
+            self.nets["state_proj"] = ActionCondQuery(
+                obs_in=obs_dim * To, act_in=self._H * self.ac_dim, act_emb_dim=64,
+                hidden_dims=list(act.state_proj_hidden_dims), out_dim=int(act.contrastive_dim), H=self._H,
+                use_actions=bool(v3.cond_query), with_reg=float(v3.force_reg_weight) > 0).float().to(self.device)
+            print("[ManiFlowCaMI v3] conditional query: actions in query = {}, action-kernel negatives = {}, "
+                  "force regression weight = {}".format(bool(v3.cond_query), float(v3.neg_action_kernel),
+                                                        float(v3.force_reg_weight)))
+>>>>>>> Stashed changes
         self._rect = v3.wrench_mode in ("rectified", "rectified_force")
         self._rect_ch = 12 if v3.wrench_mode == "rectified" else 6
 
@@ -516,7 +581,82 @@ class ManiFlowCaMIV3(_V2):
                 out["phi_eff_rank"] = torch.exp(-(pr * pr.clamp_min(1e-12).log()).sum())
         return out
 
+    def _cond_action_losses(self, obs_cond, batch):
+        """Conditional force objective (and/or the regression baseline); see cond_query in the module doc."""
+        a, v3 = self.algo_config.cami.action, self.algo_config.cami.v3
+        s0, s1 = self._snip
+        actions = batch["actions"]
+        B = actions.shape[0]
+        tau = actions[:, s0:s1]                                                    # [B, H, da] executed chunk
+        f_prof = self._impulse_input(batch["force"][:, s0:s1])                     # [B, H, 1]
+        c_prof = (batch["contact_label"][:, s0:s1] > 0.5).float().unsqueeze(-1)    # [B, H, 1]
+        obs_flat = obs_cond.flatten(start_dim=1)
+        a_flat = tau.flatten(start_dim=1)
+        qnet = self.nets["state_proj"]
+
+        z = F.normalize(qnet(obs_flat, a_flat), dim=-1)
+        q = F.normalize(self.nets["action_encoder"](torch.cat([tau, f_prof, c_prof], dim=-1)), dim=-1)
+        neg_mask = ~torch.eye(B, dtype=torch.bool, device=actions.device)
+        valid = neg_mask.any(dim=1)
+
+        # negative weights: Neil's force-profile weights (false negatives) x action kernel (hard negatives)
+        log_w = None
+        w_mean = None
+        if self._neg_w:
+            log_w, w_mean = _v2._profile_weights(f_prof.squeeze(-1), neg_mask, float(a.neg_weight_tau))
+        with torch.no_grad():
+            D_a = torch.cdist(a_flat, a_flat).pow(2) / a_flat.shape[1]                # [B, B]
+            k_hard = min(int(v3.hard_k), B - 1)
+            Dm = D_a.masked_fill(~neg_mask, float("inf"))
+            hard_idx = Dm.topk(k_hard, dim=1, largest=False).indices
+            hard_mask = torch.zeros_like(neg_mask).scatter_(1, hard_idx, True) & neg_mask
+            log_wa, kw_hard = None, None
+            if float(v3.neg_action_kernel) > 0:
+                tau_a = float(v3.neg_action_kernel) * D_a[neg_mask].median().clamp_min(1e-8)
+                kmat = torch.exp(-D_a / tau_a) * neg_mask
+                kmat = kmat / kmat.sum(dim=1, keepdim=True).clamp_min(1e-12) * neg_mask.sum(dim=1, keepdim=True)
+                log_wa = torch.log(kmat.clamp_min(1e-6))
+                kw_hard = kmat[hard_mask].mean()
+        if log_wa is not None:
+            log_w = log_wa if log_w is None else log_w + log_wa
+
+        out = OrderedDict()
+        S = (z @ q.T) / a.temperature
+        l_zq = _v2._masked_mean(_v2._per_anchor_nce(S, neg_mask, log_w), valid)
+        l_qz = _v2._masked_mean(_v2._per_anchor_nce(S.T, neg_mask.T, None if log_w is None else log_w.T), valid)
+        out["act_loss_sym"] = 0.5 * (l_zq + l_qz)
+
+        if qnet.reg is not None:
+            pred = qnet.regress(obs_flat, a_flat)                                       # [B, H, 2]
+            out["act_force_reg_loss"] = F.mse_loss(pred[..., 0], f_prof.squeeze(-1)) + \
+                F.binary_cross_entropy_with_logits(pred[..., 1], c_prof.squeeze(-1))
+
+        with torch.no_grad():
+            out["act_retr_state"] = _v2._retrieval(S, neg_mask, valid)
+            out["act_retr_key"] = _v2._retrieval(S.T, neg_mask.T, valid)
+            out["act_retr_hard"] = _v2._retrieval(S, hard_mask, hard_mask.any(dim=1))
+            perm = torch.randperm(B, device=actions.device)
+            z_sh = F.normalize(qnet(obs_flat[perm], a_flat), dim=-1)
+            out["act_retr_shuffle"] = _v2._retrieval((z_sh @ q.T) / a.temperature, neg_mask, valid)
+            out["act_ceiling"] = torch.log1p(neg_mask.sum(dim=1).float()[valid]).mean()
+            out["act_valid_frac"] = valid.float().mean()
+            out["act_std_z"] = z.std(dim=0).mean()
+            out["act_std_q"] = q.std(dim=0).mean()
+            if w_mean is not None:
+                out["act_neg_w_mean"] = w_mean
+            if kw_hard is not None:
+                out["act_kw_hard"] = kw_hard
+
+        if not hasattr(self, "_dbg_cond"):
+            self._dbg_cond = True
+            print("\n[ManiFlowCaMI v3 DEBUG] conditional action branch")
+            print("  query in (obs, actions):", tuple(obs_flat.shape), tuple(a_flat.shape), " key in:", (B, s1 - s0, 2))
+            print("  hard_k:", k_hard, " action kernel:", float(v3.neg_action_kernel), " regression:", qnet.reg is not None)
+        return out
+
     def _action_losses(self, obs_cond, batch):
+        if self._cond_on:
+            return self._cond_action_losses(obs_cond, batch)
         # v2's branch reads the full, unsplit observation token (state_proj input size is To * D)
         if self.algo_config.cami.v3.key_drop_actions and not self._key_remove:
             # "zero" mode: same 9-input encoder, action channels set to 0 (reproduces the first V3 runs)
@@ -560,6 +700,8 @@ class ManiFlowCaMIV3(_V2):
                 losses.update(acts)
                 if self._act_sym:
                     total = total + act.loss_weight_sym * acts["act_loss_sym"]
+                    if "act_force_reg_loss" in acts:
+                        total = total + float(self.algo_config.cami.v3.force_reg_weight) * acts["act_force_reg_loss"]
                 else:
                     total = total + act.loss_weight_state * acts["act_loss_state"] \
                         + act.loss_weight_traj * acts["act_loss_traj"]

@@ -3,14 +3,14 @@ Config for ManiFlow + CaMI v3 (robomimic/algo/maniflow_cami_v3.py).
 Inherits everything from the v2 config; every v3 option defaults to OFF (= v2 behaviour).
 """
 
-from robomimic.config.maniflow_cami_v2_config import ManiFlowCaMIV2Config
+from robomimic.config.maniflow_cami_v2_config import ManiFlowCaMIv2Config
 
 
-class ManiFlowCaMIV3Config(ManiFlowCaMIV2Config):
+class ManiFlowCaMIv3Config(ManiFlowCaMIv2Config):
     ALGO_NAME = "maniflow_cami_v3"
 
     def algo_config(self):
-        super(ManiFlowCaMIV3Config, self).algo_config()
+        super(ManiFlowCaMIv3Config, self).algo_config()
         v = self.algo.cami.v3
 
         # ---- copycat controls (run on the baseline arm too: cami.enabled = False)
@@ -20,6 +20,13 @@ class ManiFlowCaMIV3Config(ManiFlowCaMIV2Config):
 
         # ---- action branch
         v.key_drop_actions = False            # True: key sees only [|f|, contact] (needs key_inputs="actions_force")
+<<<<<<< Updated upstream
+=======
+        v.cond_query = False                  # conditional force objective: query = [obs, emb(action chunk)], key = force
+        v.neg_action_kernel = 0.0             # >0: action-matched negatives, tau_a = value * median action distance
+        v.force_reg_weight = 0.0              # >0: regression baseline, predict future force/contact from (obs, actions)
+        v.hard_k = 10                         # diagnostics: retrieval among the k most action-similar negatives
+>>>>>>> Stashed changes
         v.key_drop_mode = "remove"            # "remove": 2-input key encoder | "zero": 9-input, actions zeroed (first V3 runs)
 
         # ---- physics branch
