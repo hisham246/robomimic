@@ -6,7 +6,7 @@
         "logging": {
             "terminal_output_to_txt": true,
             "log_tb": true,
-            "log_wandb": true,
+            "log_wandb": false,
             "wandb_proj_name": "cami_extension"
         },
         "save": {
@@ -73,7 +73,7 @@
         },
         "goal_mode": null,
         "cuda": true,
-        "batch_size": 100,
+        "batch_size": 32,
         "num_epochs": 2000,
         "seed": 1,
         "max_grad_norm": 1.0

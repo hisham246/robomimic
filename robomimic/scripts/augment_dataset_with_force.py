@@ -248,7 +248,8 @@ def augment_dataset_with_force(
         env_info = raw_data_grp.attrs["env_args"] if "env_args" in raw_data_grp.attrs else raw_data_grp.attrs["env_info"]
         env = make_env_from_env_info(env_info)
 
-        demo_keys = sorted(raw_data_grp.keys())
+        # only demos present in the extracted file (lets this run on a subset, e.g. --n)
+        demo_keys = sorted(out_data_grp.keys())
 
         for demo_key in demo_keys:
             print(f"\nProcessing {demo_key}...")
