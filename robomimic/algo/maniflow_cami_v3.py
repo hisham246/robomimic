@@ -114,8 +114,6 @@ class ForceOnlyKeyEncoder(nn.Module):
         return self.enc(key_in[..., -2:])
 
 
-<<<<<<< Updated upstream
-=======
 class ActionCondQuery(nn.Module):
     """
     Query for the conditional force objective: [obs token, emb(action chunk)] -> contrastive_dim, plus an
@@ -141,7 +139,6 @@ class ActionCondQuery(nn.Module):
         return out.view(out.shape[0], self.H, 2)
 
 
->>>>>>> Stashed changes
 @register_algo_factory_func("maniflow_cami_v3")
 def algo_config_to_class(algo_config):
     if algo_config.transformer.enabled:
@@ -187,8 +184,6 @@ class ManiFlowCaMIV3(_V2):
                 prm.requires_grad_(False)
             self.nets["action_encoder_target"] = tgt
             print("[ManiFlowCaMI v3] force-only key: encoder rebuilt with 2 inputs (force, contact)")
-<<<<<<< Updated upstream
-=======
         self._cond_on = self._act_on and (bool(v3.cond_query) or float(v3.force_reg_weight) > 0)
         if self._cond_on:
             if not self._act_sym:
@@ -205,7 +200,6 @@ class ManiFlowCaMIV3(_V2):
             print("[ManiFlowCaMI v3] conditional query: actions in query = {}, action-kernel negatives = {}, "
                   "force regression weight = {}".format(bool(v3.cond_query), float(v3.neg_action_kernel),
                                                         float(v3.force_reg_weight)))
->>>>>>> Stashed changes
         self._rect = v3.wrench_mode in ("rectified", "rectified_force")
         self._rect_ch = 12 if v3.wrench_mode == "rectified" else 6
 
